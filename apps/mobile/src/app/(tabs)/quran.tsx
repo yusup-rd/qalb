@@ -1,5 +1,6 @@
 import { AyahCard } from "@/components/quran/AyahCard";
 import { QuranCredits } from "@/components/quran/QuranCredits";
+import { QuranAudioPlayer } from "@/components/quran/QuranAudioPlayer";
 import QuranReadinessGate from "@/components/quran/QuranReadinessGate";
 import { SurahCard } from "@/components/quran/SurahCard";
 import { AyahCardSkeleton } from "@/components/ui/skeletons/AyahCardSkeleton";
@@ -254,6 +255,7 @@ const QuranLibrary = () => {
         />
       </View>
       <QuranCredits />
+      <QuranAudioPlayer />
     </View>
   );
 

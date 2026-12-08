@@ -452,6 +452,16 @@
     "audioLoading": "Loading ayah audio",
     "audioPlay": "Play ayah",
     "audioPause": "Pause ayah",
+    "player": {
+      "trackPosition": "Ayah {{current}} of {{total}}",
+      "singleVerse": "Verse recitation",
+      "seek": "Playback position within this verse",
+      "previous": "Previous verse",
+      "next": "Next verse",
+      "play": "Resume recitation",
+      "pause": "Pause recitation",
+      "stop": "Stop recitation and close player"
+    },
     "allSurahs": "All Surahs",
     "goBack": "Go Back",
     "surahPosition": "{{current}} of {{total}}",

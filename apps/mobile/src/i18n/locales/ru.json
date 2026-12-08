@@ -452,6 +452,16 @@
     "audioLoading": "Загрузка аудио аята",
     "audioPlay": "Воспроизвести аят",
     "audioPause": "Приостановить аят",
+    "player": {
+      "trackPosition": "Аят {{current}} из {{total}}",
+      "singleVerse": "Чтение аята",
+      "seek": "Позиция воспроизведения в этом аяте",
+      "previous": "Предыдущий аят",
+      "next": "Следующий аят",
+      "play": "Продолжить чтение",
+      "pause": "Приостановить чтение",
+      "stop": "Остановить чтение и закрыть плеер"
+    },
     "allSurahs": "Все суры",
     "goBack": "Назад",
     "surahPosition": "{{current}} из {{total}}",
