@@ -86,6 +86,34 @@ it("rejects a seek for the previous item, even if both URLs are equal", async ()
   expect(queue.currentTime).toBe(8);
 });
 
+it.each([2, 3, 4])("recognizes a promoted preload at readyState %i without another load event", (readyState) => {
+  const queue = new AudioPlaylistWeb(["one.mp3", "two.mp3"]);
+  const preloaded = Media.instances[1];
+  preloaded.readyState = readyState;
+  const receive = jest.fn();
+  queue.addListener(PLAYLIST_STATUS_UPDATE, receive);
+  queue.next();
+  expect(receive).toHaveBeenLastCalledWith(
+    expect.objectContaining({ currentIndex: 1, isLoaded: true, isBuffering: false, duration: 12 }),
+  );
+});
+
+it.each([0, 1])("keeps load callbacks active for a promoted preload at readyState %i", (readyState) => {
+  const queue = new AudioPlaylistWeb(["one.mp3", "two.mp3"]);
+  const preloaded = Media.instances[1];
+  preloaded.readyState = readyState;
+  queue.next();
+  expect(queue.currentStatus).toEqual(
+    expect.objectContaining({ isLoaded: false, isBuffering: true }),
+  );
+  preloaded.readyState = 2;
+  preloaded.onloadedmetadata();
+  preloaded.onloadeddata();
+  expect(queue.currentStatus).toEqual(
+    expect.objectContaining({ isLoaded: true, isBuffering: false, duration: 12 }),
+  );
+});
+
 it("reports asynchronous play rejections so callers can clean up", async () => {
   const queue = new AudioPlaylistWeb(["one.mp3"]);
   Media.instances[0].play.mockRejectedValueOnce(new Error("Cannot play"));

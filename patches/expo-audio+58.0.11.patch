@@ -126,7 +126,7 @@ index bcf4575..8fce95a 100644
          if (enabled) {
              if (!this.media.crossOrigin && this._isCrossOrigin()) {
 diff --git a/node_modules/expo-audio/build/AudioPlaylist.web.js b/node_modules/expo-audio/build/AudioPlaylist.web.js
-index fe63321..653096a 100644
+index fe63321..ea89ff8 100644
 --- a/node_modules/expo-audio/build/AudioPlaylist.web.js
 +++ b/node_modules/expo-audio/build/AudioPlaylist.web.js
 @@ -1,5 +1,5 @@
@@ -185,7 +185,18 @@ index fe63321..653096a 100644
          const wasPlaying = this._isPlaying;
          if (this._currentMedia) {
              this._currentMedia.pause();
-@@ -388,6 +402,7 @@ export class AudioPlaylistWeb extends globalThis.expo.SharedObject {
+@@ -344,6 +358,10 @@ export class AudioPlaylistWeb extends globalThis.expo.SharedObject {
+     _attachMediaHandlers(media) {
+         let lastEmitTime = 0;
+         const intervalSec = this._updateInterval / 1000;
++
++        // A promoted preload may have fired loadeddata before handlers were attached.
++        this._isLoaded = media.readyState >= 2;
++        this._isBuffering = !this._isLoaded;
+         if (media.readyState >= 1) {
+             const duration = media.duration;
+             if (!isNaN(duration) && isFinite(duration)) {
+@@ -388,6 +406,7 @@ export class AudioPlaylistWeb extends globalThis.expo.SharedObject {
              }
          };
          media.onloadeddata = ()=>{
@@ -193,7 +204,7 @@ index fe63321..653096a 100644
              this._isLoaded = true;
              this._isBuffering = false;
              lastEmitTime = media.currentTime;
-@@ -402,9 +417,11 @@ export class AudioPlaylistWeb extends globalThis.expo.SharedObject {
+@@ -402,9 +421,11 @@ export class AudioPlaylistWeb extends globalThis.expo.SharedObject {
              this._emitStatus();
          };
          media.onerror = ()=>{
@@ -205,7 +216,7 @@ index fe63321..653096a 100644
              this._emitStatus();
          };
      }
-@@ -451,12 +468,15 @@ export class AudioPlaylistWeb extends globalThis.expo.SharedObject {
+@@ -451,12 +472,15 @@ export class AudioPlaylistWeb extends globalThis.expo.SharedObject {
                  return;
              }
              this._isPlaying = false;
@@ -499,7 +510,7 @@ index 400e796..00f4a65 100644
      if (enabled) {
        if (!this.media.crossOrigin && this._isCrossOrigin()) {
 diff --git a/node_modules/expo-audio/src/AudioPlaylist.web.ts b/node_modules/expo-audio/src/AudioPlaylist.web.ts
-index ec9b9d3..57e7e53 100644
+index ec9b9d3..3f17075 100644
 --- a/node_modules/expo-audio/src/AudioPlaylist.web.ts
 +++ b/node_modules/expo-audio/src/AudioPlaylist.web.ts
 @@ -8,7 +8,7 @@ import type {
@@ -562,7 +573,18 @@ index ec9b9d3..57e7e53 100644
      const wasPlaying = this._isPlaying;
  
      if (this._currentMedia) {
-@@ -480,6 +496,7 @@ export class AudioPlaylistWeb
+@@ -429,6 +445,10 @@ export class AudioPlaylistWeb
+     let lastEmitTime = 0;
+     const intervalSec = this._updateInterval / 1000;
+ 
++    // A promoted preload may have fired loadeddata before handlers were attached.
++    this._isLoaded = media.readyState >= 2;
++    this._isBuffering = !this._isLoaded;
++
+     if (media.readyState >= 1) {
+       const duration = media.duration;
+       if (!isNaN(duration) && isFinite(duration)) {
+@@ -480,6 +500,7 @@ export class AudioPlaylistWeb
      };
  
      media.onloadeddata = () => {
@@ -570,7 +592,7 @@ index ec9b9d3..57e7e53 100644
        this._isLoaded = true;
        this._isBuffering = false;
        lastEmitTime = media.currentTime;
-@@ -497,9 +514,11 @@ export class AudioPlaylistWeb
+@@ -497,9 +518,11 @@ export class AudioPlaylistWeb
      };
  
      media.onerror = () => {
@@ -582,7 +604,7 @@ index ec9b9d3..57e7e53 100644
        this._emitStatus();
      };
    }
-@@ -551,6 +570,7 @@ export class AudioPlaylistWeb
+@@ -551,6 +574,7 @@ export class AudioPlaylistWeb
          return;
        }
        this._isPlaying = false;
@@ -590,7 +612,7 @@ index ec9b9d3..57e7e53 100644
        this._emitStatus();
      });
    }
-@@ -558,6 +578,8 @@ export class AudioPlaylistWeb
+@@ -558,6 +582,8 @@ export class AudioPlaylistWeb
    private _getStatus(): AudioPlaylistStatus {
      return {
        id: this.id,
