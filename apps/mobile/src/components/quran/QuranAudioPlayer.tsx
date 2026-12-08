@@ -13,15 +13,16 @@ function formatTime(seconds: number) {
 }
 
 export function QuranAudioPlayer() {
-  const { activeUrl } = useQuranAudio();
+  const { activeUrl, status } = useQuranAudio();
   if (!activeUrl) return null;
   // Reset a pending scrub when the native queue advances to another verse.
-  return <ActivePlayer key={activeUrl} />;
+  return (
+    <ActivePlayer key={`${status?.id}:${status?.currentItemId ?? activeUrl}`} />
+  );
 }
 
 function ActivePlayer() {
   const {
-    activeUrl,
     title,
     trackCount,
     status,
@@ -37,6 +38,7 @@ function ActivePlayer() {
   const { t } = useTranslation(undefined, { keyPrefix: "quran" });
   const [draftTime, setDraftTime] = useState<number | null>(null);
   const dragging = useRef(false);
+  const seekItem = useRef<string | null>(null);
   const currentIndex =
     status && "currentIndex" in status ? status.currentIndex : 0;
   const duration = Number.isFinite(status?.duration)
@@ -46,7 +48,9 @@ function ActivePlayer() {
     ? Math.min(duration, Math.max(0, status?.currentTime ?? 0))
     : 0;
   const loading = isPlaying && (!status?.isLoaded || status.isBuffering);
-  const canSeek = Boolean(status?.isLoaded && duration > 0);
+  const canSeek = Boolean(
+    status?.isLoaded && status.currentItemId && duration > 0,
+  );
 
   const reportError = () => Alert.alert(t("audioTitle"), t("audioError"));
   const run = (action: () => void | Promise<void>) => {
@@ -108,6 +112,7 @@ function ActivePlayer() {
         maximumTrackTintColor={colors.border}
         thumbTintColor={colors.primary}
         onSlidingStart={(value) => {
+          seekItem.current = status?.currentItemId ?? null;
           dragging.current = true;
           setDraftTime(value);
         }}
@@ -117,7 +122,9 @@ function ActivePlayer() {
         onSlidingComplete={(value) => {
           dragging.current = false;
           setDraftTime(null);
-          if (activeUrl) run(() => seek(value, activeUrl));
+          const itemId = seekItem.current;
+          seekItem.current = null;
+          if (itemId) run(() => seek(value, itemId));
         }}
       />
       <View className="-mt-1 flex-row justify-between" accessible={false}>

@@ -19,7 +19,8 @@ export const AudioButton = ({
 }) => {
   const { colors } = useTheme();
   const { t } = useTranslation(undefined, { keyPrefix: "quran" });
-  const { activeUrl, isPlaying, playQueue, resume, pause } = useQuranAudio();
+  const { activeUrl, isPlaying, requestPlayback, resume, pause } =
+    useQuranAudio();
   const db = useSQLiteContext();
   const [requesting, setRequesting] = useState(false);
   const mounted = useRef(true);
@@ -61,26 +62,28 @@ export const AudioButton = ({
           return;
         }
 
+        const intent = requestPlayback();
         setRequesting(true);
 
         try {
           const { isConnected } = await NetInfo.fetch();
-          if (!mounted.current) return;
+          if (!mounted.current || !intent.isCurrent()) return;
           if (isConnected === false) {
             Alert.alert(t("audioTitle"), t("audioOffline"));
             return;
           }
 
           const { chapter, verses } = await loadQuranChapter(db, chapterId);
-          if (!mounted.current) return;
+          if (!mounted.current || !intent.isCurrent()) return;
           const urls = verses.flatMap((verse) =>
             verse.audio?.url ? [verse.audio.url] : [],
           );
           const index = urls.indexOf(audio.url);
           if (index < 0) throw new Error("Verse audio not found in chapter");
-          await playQueue(urls, chapter.nameSimple, index);
+          await intent.playQueue(urls, chapter.nameSimple, index);
         } catch {
-          if (mounted.current) Alert.alert(t("audioTitle"), t("audioError"));
+          if (mounted.current && intent.isCurrent())
+            Alert.alert(t("audioTitle"), t("audioError"));
         } finally {
           if (mounted.current) setRequesting(false);
         }

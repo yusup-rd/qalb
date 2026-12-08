@@ -1,8 +1,400 @@
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
+index 6c81fce..f9fa489 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
+@@ -739,6 +739,9 @@ class AudioModule : Module() {
+       AsyncFunction("seekTo") { player: AudioPlayer, seekTime: Double, _: Double?, _: Double? ->
+         player.seekTo(seekTime)
+       }.runOnQueue(Queues.MAIN)
++      AsyncFunction("seekToIfCurrent") { player: AudioPlayer, seconds: Double, expectedItemId: String ->
++        player.seekToIfCurrent(seconds, expectedItemId)
++      }.runOnQueue(Queues.MAIN)
+ 
+       Function("setPlaybackRate") { player: AudioPlayer, rate: Float ->
+         appContext.mainQueue.launch {
+@@ -1062,6 +1065,9 @@ class AudioModule : Module() {
+       AsyncFunction("seekTo") { playlist: AudioPlaylist, seconds: Double ->
+         playlist.seekTo(seconds)
+       }.runOnQueue(Queues.MAIN)
++      AsyncFunction("seekToIfCurrent") { playlist: AudioPlaylist, seconds: Double, expectedItemId: String ->
++        playlist.seekToIfCurrent(seconds, expectedItemId)
++      }.runOnQueue(Queues.MAIN)
+ 
+       Function("add") { playlist: AudioPlaylist, source: AudioSource ->
+         runOnMain {
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt
+index fb2d0b5..0588eba 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt
+@@ -173,6 +173,7 @@ class AudioPlayer(
+ 
+     return mapOf(
+       "id" to id,
++      "currentItemId" to currentItemId,
+       "currentTime" to currentTime,
+       "playbackState" to playbackStateToString(ref.playbackState),
+       "timeControlStatus" to if (playingStatus) {
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlaylist.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlaylist.kt
+index bf3f9c5..f20dfa8 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlaylist.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlaylist.kt
+@@ -213,6 +213,7 @@ class AudioPlaylist(
+ 
+     return mapOf(
+       "id" to id,
++      "currentItemId" to currentItemId,
+       "currentIndex" to currentTrackIndex,
+       "trackCount" to trackCount,
+       "currentTime" to currentTime,
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/BaseAudioPlayer.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/BaseAudioPlayer.kt
+index 53571c6..7be0366 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/BaseAudioPlayer.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/BaseAudioPlayer.kt
+@@ -43,6 +43,27 @@ abstract class BaseAudioPlayer(
+   override var onRelease: (() -> Unit)? = null
+   override var onPlayRequest: (() -> Unit)? = null
+   override val player get() = ref
++  private var identifiedItem: MediaItem? = null
++  private var itemIdentifier = ""
++  val currentItemId: String
++    get() {
++      val item = ref.currentMediaItem ?: return ""
++      if (identifiedItem !== item) {
++        identifiedItem = item
++        itemIdentifier = UUID.randomUUID().toString()
++      }
++      return itemIdentifier
++    }
++
++  // Both the check and indexed seek execute on the player's main queue.
++  fun seekToIfCurrent(seconds: Double, expectedItemId: String): Boolean {
++    if (!seconds.isFinite() || expectedItemId.isEmpty() || currentItemId != expectedItemId) return false
++    val duration = ref.duration
++    if (duration <= 0) return false
++    val index = ref.currentMediaItemIndex
++    ref.seekTo(index, (seconds * 1000).toLong().coerceIn(0L, duration))
++    return true
++  }
+ 
+   protected var playerScope = CoroutineScope(Dispatchers.Main)
+   protected var playerListener: Player.Listener? = null
+diff --git a/node_modules/expo-audio/build/Audio.types.d.ts b/node_modules/expo-audio/build/Audio.types.d.ts
+index 332b0c2..a5d0e03 100644
+--- a/node_modules/expo-audio/build/Audio.types.d.ts
++++ b/node_modules/expo-audio/build/Audio.types.d.ts
+@@ -202,6 +202,7 @@ export type PitchCorrectionQuality = 'low' | 'medium' | 'high';
+  * Used by `useAudioPlayerStatus()` to provide real-time status updates.
+  */
+ export type AudioStatus = {
++    currentItemId?: string;
+     /** Unique identifier for the player instance. */
+     id: string;
+     /** Current playback position in seconds. */
+@@ -713,6 +714,8 @@ export type AudioPlaylistOptions = {
+  * Status information for an audio playlist.
+  */
+ export type AudioPlaylistStatus = {
++    currentItemId?: string;
++    error?: string | { message?: string; code?: number } | null;
+     /** Unique identifier for the playlist instance. */
+     id: string;
+     /** Index of the currently playing track in the playlist. */
+diff --git a/node_modules/expo-audio/build/AudioPlayer.web.js b/node_modules/expo-audio/build/AudioPlayer.web.js
+index bcf4575..8fce95a 100644
+--- a/node_modules/expo-audio/build/AudioPlayer.web.js
++++ b/node_modules/expo-audio/build/AudioPlayer.web.js
+@@ -1,6 +1,6 @@
+ import { AUDIO_SAMPLE_UPDATE, PLAYBACK_STATUS_UPDATE } from './AudioEventKeys';
+ import { isAudioActive } from './AudioModule.web';
+-import { getAudioContext, getSourceUri, getStatusFromMedia, isPlayInterrupted, nextId, preloadCache, safeDuration } from './AudioUtils.web';
++import { getAudioContext, getMediaItemId, getSourceUri, getStatusFromMedia, isPlayInterrupted, nextId, preloadCache, safeDuration } from './AudioUtils.web';
+ import { mediaSessionController } from './MediaSessionController.web';
+ export const activePlayers = new Set();
+ let hasWarnedIOSVolume = false;
+@@ -127,6 +127,13 @@ export class AudioPlayerWeb extends globalThis.expo.SharedObject {
+     async seekTo(seconds, toleranceMillisBefore, toleranceMillisAfter) {
+         this.media.currentTime = seconds;
+     }
++    async seekToIfCurrent(seconds, expectedItemId) {
++        const media = this.media;
++        if (!expectedItemId || getMediaItemId(media) !== expectedItemId || !Number.isFinite(seconds)) return false;
++        if (!Number.isFinite(media.duration) || media.duration <= 0) return false;
++        media.currentTime = Math.max(0, Math.min(seconds, media.duration));
++        return true;
++    }
+     setAudioSamplingEnabled(enabled) {
+         if (enabled) {
+             if (!this.media.crossOrigin && this._isCrossOrigin()) {
+diff --git a/node_modules/expo-audio/build/AudioPlaylist.web.js b/node_modules/expo-audio/build/AudioPlaylist.web.js
+index fe63321..653096a 100644
+--- a/node_modules/expo-audio/build/AudioPlaylist.web.js
++++ b/node_modules/expo-audio/build/AudioPlaylist.web.js
+@@ -1,5 +1,5 @@
+ import { PLAYLIST_STATUS_UPDATE, TRACK_CHANGED } from './AudioEventKeys';
+-import { getSourceUri, isPlayInterrupted, nextId } from './AudioUtils.web';
++import { getMediaItemId, getSourceUri, isPlayInterrupted, nextId } from './AudioUtils.web';
+ import { mediaSessionController } from './MediaSessionController.web';
+ import { resolveSource } from './utils/resolveSource';
+ function getSourceInfo(source) {
+@@ -42,6 +42,7 @@ export class AudioPlaylistWeb extends globalThis.expo.SharedObject {
+     _loopMode = 'none';
+     _isPlaying = false;
+     _isLoaded = false;
++    _error = null;
+     _isBuffering = false;
+     _volume = 1;
+     _muted = false;
+@@ -165,6 +166,14 @@ export class AudioPlaylistWeb extends globalThis.expo.SharedObject {
+             this._currentMedia.currentTime = seconds;
+         }
+     }
++    async seekToIfCurrent(seconds, expectedItemId) {
++        const media = this._currentMedia;
++        if (!media || !expectedItemId || getMediaItemId(media) !== expectedItemId || !Number.isFinite(seconds)) return false;
++        if (!Number.isFinite(media.duration) || media.duration <= 0) return false;
++        media.currentTime = Math.max(0, Math.min(seconds, media.duration));
++        this._emitStatus();
++        return true;
++    }
+     add(source) {
+         this._sources.push(source);
+         this._sourceInfos.push(getSourceInfo(source));
+@@ -230,6 +239,7 @@ export class AudioPlaylistWeb extends globalThis.expo.SharedObject {
+         this._emitStatus();
+     }
+     clear() {
++        this._error = null;
+         this._cleanupMedia(this._currentMedia);
+         this._currentMedia = null;
+         this._cleanupMedia(this._nextMedia);
+@@ -246,6 +256,9 @@ export class AudioPlaylistWeb extends globalThis.expo.SharedObject {
+         mediaSessionController.clear(this);
+         this.clear();
+     }
++    release() {
++        this.destroy();
++    }
+     setActiveForLockScreen(active, metadata, options) {
+         if (active) {
+             mediaSessionController.setActivePlayer(this, metadata, options);
+@@ -260,6 +273,7 @@ export class AudioPlaylistWeb extends globalThis.expo.SharedObject {
+         mediaSessionController.clear(this);
+     }
+     _transitionToTrack(newIndex, previousIndex) {
++        this._error = null;
+         const wasPlaying = this._isPlaying;
+         if (this._currentMedia) {
+             this._currentMedia.pause();
+@@ -388,6 +402,7 @@ export class AudioPlaylistWeb extends globalThis.expo.SharedObject {
+             }
+         };
+         media.onloadeddata = ()=>{
++            this._error = null;
+             this._isLoaded = true;
+             this._isBuffering = false;
+             lastEmitTime = media.currentTime;
+@@ -402,9 +417,11 @@ export class AudioPlaylistWeb extends globalThis.expo.SharedObject {
+             this._emitStatus();
+         };
+         media.onerror = ()=>{
++            if (media !== this._currentMedia) return;
+             this._isLoaded = false;
+             this._isBuffering = false;
+             this._isPlaying = false;
++            this._error = media.error?.message || 'Unable to load audio';
+             this._emitStatus();
+         };
+     }
+@@ -451,12 +468,15 @@ export class AudioPlaylistWeb extends globalThis.expo.SharedObject {
+                 return;
+             }
+             this._isPlaying = false;
++            this._error = error?.message ?? String(error);
+             this._emitStatus();
+         });
+     }
+     _getStatus() {
+         return {
+             id: this.id,
++            currentItemId: getMediaItemId(this._currentMedia),
++            error: this._error,
+             currentIndex: this._currentIndex,
+             trackCount: this._sources.length,
+             currentTime: this._currentMedia?.currentTime ?? 0,
+diff --git a/node_modules/expo-audio/build/AudioUtils.web.js b/node_modules/expo-audio/build/AudioUtils.web.js
+index b301552..87bf952 100644
+--- a/node_modules/expo-audio/build/AudioUtils.web.js
++++ b/node_modules/expo-audio/build/AudioUtils.web.js
+@@ -4,6 +4,16 @@ export const nextId = (()=>{
+     return ()=>String(id++);
+ })();
+ let audioContext = null;
++const mediaItemIds = new WeakMap();
++export function getMediaItemId(media) {
++    if (!media) return '';
++    let id = mediaItemIds.get(media);
++    if (!id) {
++        id = nextId();
++        mediaItemIds.set(media, id);
++    }
++    return id;
++}
+ export function getAudioContext() {
+     if (!audioContext) {
+         audioContext = new AudioContext();
+@@ -43,6 +53,7 @@ export function getStatusFromMedia(media, id) {
+     const isPlaying = !!(media.currentTime > 0 && !media.paused && !media.ended && media.readyState > 2);
+     const status = {
+         id,
++        currentItemId: getMediaItemId(media),
+         isLoaded: true,
+         duration: safeDuration(media.duration),
+         currentTime: media.currentTime,
+diff --git a/node_modules/expo-audio/ios/AudioItemIdentity.swift b/node_modules/expo-audio/ios/AudioItemIdentity.swift
+new file mode 100644
+index 0000000..38e41de
+--- /dev/null
++++ b/node_modules/expo-audio/ios/AudioItemIdentity.swift
+@@ -0,0 +1,42 @@
++import AVFoundation
++
++// Keep status identities distinct for equal URLs and reused queue positions.
++final class AudioItemIdentity {
++  private let lock = NSLock()
++  private weak var identifiedItem: AVPlayerItem?
++  private var identifier = UUID().uuidString
++
++  func id(for item: AVPlayerItem?) -> String {
++    lock.lock()
++    defer { lock.unlock() }
++    guard let item else { return "" }
++    if identifiedItem !== item {
++      identifiedItem = item
++      identifier = UUID().uuidString
++    }
++    return identifier
++  }
++
++  func seek(player: AVPlayer, seconds: Double, expectedItemId: String) async -> Bool {
++    await withCheckedContinuation { continuation in
++      DispatchQueue.main.async {
++        guard seconds.isFinite, !expectedItemId.isEmpty,
++              let item = player.currentItem,
++              self.id(for: item) == expectedItemId else {
++          continuation.resume(returning: false)
++          return
++        }
++        let duration = item.duration.seconds
++        guard duration.isFinite, duration > 0 else {
++          continuation.resume(returning: false)
++          return
++        }
++        let time = CMTime(seconds: min(max(seconds, 0), duration), preferredTimescale: CMTimeScale(NSEC_PER_SEC))
++        // Target this item itself, never a later currentItem on AVPlayer.
++        item.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { success in
++          continuation.resume(returning: success)
++        }
++      }
++    }
++  }
++}
+diff --git a/node_modules/expo-audio/ios/AudioModule.swift b/node_modules/expo-audio/ios/AudioModule.swift
+index 42ce9e8..9251fbf 100644
+--- a/node_modules/expo-audio/ios/AudioModule.swift
++++ b/node_modules/expo-audio/ios/AudioModule.swift
+@@ -304,6 +304,9 @@ public class AudioModule: Module {
+           toleranceMillisAfter: toleranceMillisAfter
+         )
+       }
++      AsyncFunction("seekToIfCurrent") { (player: AudioPlayer, seconds: Double, expectedItemId: String) in
++        await player.itemIdentity.seek(player: player.ref, seconds: seconds, expectedItemId: expectedItemId)
++      }
+     }
+ 
+     Class(AudioPlaylist.self) {
+@@ -408,6 +411,9 @@ public class AudioModule: Module {
+       AsyncFunction("seekTo") { (playlist: AudioPlaylist, seconds: Double) in
+         await playlist.seekTo(seconds: seconds)
+       }
++      AsyncFunction("seekToIfCurrent") { (playlist: AudioPlaylist, seconds: Double, expectedItemId: String) in
++        await playlist.itemIdentity.seek(player: playlist.ref, seconds: seconds, expectedItemId: expectedItemId)
++      }
+ 
+       Function("add") { (playlist, source: AudioSource) in
+         playlist.add(source: source)
+diff --git a/node_modules/expo-audio/ios/AudioPlayer.swift b/node_modules/expo-audio/ios/AudioPlayer.swift
+index 0f68a52..9eb3231 100644
+--- a/node_modules/expo-audio/ios/AudioPlayer.swift
++++ b/node_modules/expo-audio/ios/AudioPlayer.swift
+@@ -8,6 +8,7 @@ private enum AudioConstants {
+ 
+ public class AudioPlayer: SharedRef<AVPlayer>, Playable, LockScreenPlayable {
+   let id = UUID().uuidString
++  let itemIdentity = AudioItemIdentity()
+   var shouldCorrectPitch = true
+   var pitchCorrectionQuality: AVAudioTimePitchAlgorithm = .timeDomain
+   var isActiveForLockScreen = false
+@@ -152,6 +153,7 @@ public class AudioPlayer: SharedRef<AVPlayer>, Playable, LockScreenPlayable {
+     let rate = isPlaying ? ref.rate : currentRate
+     return [
+       "id": id,
++      "currentItemId": itemIdentity.id(for: ref.currentItem),
+       "currentTime": knownCurrentTime ?? currentTime,
+       "playbackState": statusToString(status: ref.status),
+       "timeControlStatus": timeControlStatusString(status: ref.timeControlStatus),
+diff --git a/node_modules/expo-audio/ios/AudioPlaylist.swift b/node_modules/expo-audio/ios/AudioPlaylist.swift
+index 38e158f..ff5cb6c 100644
+--- a/node_modules/expo-audio/ios/AudioPlaylist.swift
++++ b/node_modules/expo-audio/ios/AudioPlaylist.swift
+@@ -9,6 +9,7 @@ private enum PlaylistConstants {
+ 
+ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayable {
+   let id = UUID().uuidString
++  let itemIdentity = AudioItemIdentity()
+   private let interval: Double
+   private(set) var currentRate: Float = 1.0
+   var isActiveForLockScreen = false
+@@ -269,8 +270,9 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+   }
+ 
+   func currentStatus() -> [String: Any] {
+-    return [
++    var status: [String: Any] = [
+       "id": id,
++      "currentItemId": itemIdentity.id(for: ref.currentItem),
+       "currentIndex": currentTrackIndex,
+       "trackCount": trackCount,
+       "currentTime": currentTime,
+@@ -284,6 +286,10 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+       "loop": loopMode.rawValue,
+       "didJustFinish": false
+     ]
++    if let item = ref.currentItem, item.status == .failed {
++      status["error"] = item.error?.localizedDescription ?? "Unable to load audio"
++    }
++    return status
+   }
+ 
+   func updateStatus(with dict: [String: Any]) {
+@@ -331,6 +337,13 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+         }
+         if status == .readyToPlay {
+           self.updateStatus(with: ["isLoaded": true])
++        } else if status == .failed {
++          self.updateStatus(with: [
++            "isLoaded": false,
++            "isBuffering": false,
++            "playing": false,
++            "error": self.ref.currentItem?.error?.localizedDescription ?? "Unable to load audio"
++          ])
+         }
+       }
+       .store(in: &cancellables)
 diff --git a/node_modules/expo-audio/ios/MediaController.swift b/node_modules/expo-audio/ios/MediaController.swift
-index 9b66e45..74e1a06 100644
+index 9b66e45..b8ab21c 100644
 --- a/node_modules/expo-audio/ios/MediaController.swift
 +++ b/node_modules/expo-audio/ios/MediaController.swift
-@@ -256,6 +256,16 @@ class MediaController {
+@@ -256,6 +256,19 @@ class MediaController {
    }
  
    private func loadArtworkFromURL(url: URL, completion: @escaping (MPMediaItemArtwork?) -> Void) {
@@ -12,10 +404,228 @@ index 9b66e45..74e1a06 100644
 +        completion(nil)
 +        return
 +      }
-+      completion(MPMediaItemArtwork(boundsSize: image.size) { _ in image })
++      // Finish after the caller publishes its metadata, as the remote loader does.
++      DispatchQueue.main.async {
++        completion(MPMediaItemArtwork(boundsSize: image.size) { _ in image })
++      }
 +      return
 +    }
 +
      URLSession.shared.dataTask(with: url) { data, _, error in
        if error != nil {
          self.performOnMain {
+diff --git a/node_modules/expo-audio/ios/Tests/AudioItemIdentityTests.swift b/node_modules/expo-audio/ios/Tests/AudioItemIdentityTests.swift
+new file mode 100644
+index 0000000..a474910
+--- /dev/null
++++ b/node_modules/expo-audio/ios/Tests/AudioItemIdentityTests.swift
+@@ -0,0 +1,27 @@
++import AVFoundation
++import XCTest
++@testable import ExpoAudio
++
++final class AudioItemIdentityTests: XCTestCase {
++  func testDifferentItemsWithTheSameSourceHaveDifferentIdentities() {
++    let identity = AudioItemIdentity()
++    let source = URL(fileURLWithPath: "/missing-audio.mp3")
++    let first = AVPlayerItem(url: source)
++    let second = AVPlayerItem(url: source)
++    let firstId = identity.id(for: first)
++    XCTAssertEqual(firstId, identity.id(for: first))
++    XCTAssertNotEqual(firstId, identity.id(for: second))
++    XCTAssertNotEqual(firstId, identity.id(for: first))
++  }
++
++  @MainActor
++  func testSeekRejectsAnItemReplacedBeforeNativeExecution() async {
++    let identity = AudioItemIdentity()
++    let first = AVPlayerItem(asset: AVMutableComposition())
++    let player = AVPlayer(playerItem: first)
++    let expected = identity.id(for: first)
++    player.replaceCurrentItem(with: AVPlayerItem(asset: AVMutableComposition()))
++    let applied = await identity.seek(player: player, seconds: 5, expectedItemId: expected)
++    XCTAssertFalse(applied)
++  }
++}
+diff --git a/node_modules/expo-audio/src/Audio.types.ts b/node_modules/expo-audio/src/Audio.types.ts
+index fe5f5c3..22b6878 100644
+--- a/node_modules/expo-audio/src/Audio.types.ts
++++ b/node_modules/expo-audio/src/Audio.types.ts
+@@ -215,6 +215,8 @@ export type PitchCorrectionQuality = 'low' | 'medium' | 'high';
+  * Used by `useAudioPlayerStatus()` to provide real-time status updates.
+  */
+ export type AudioStatus = {
++  /** Identity of the current native item, used for guarded seeking. */
++  currentItemId?: string;
+   /** Unique identifier for the player instance. */
+   id: string;
+   /** Current playback position in seconds. */
+@@ -765,6 +767,10 @@ export type AudioPlaylistOptions = {
+  * Status information for an audio playlist.
+  */
+ export type AudioPlaylistStatus = {
++  /** Identity of the current native item, used for guarded seeking. */
++  currentItemId?: string;
++  /** Asynchronous load/play error for the current item. */
++  error?: string | { message?: string; code?: number } | null;
+   /** Unique identifier for the playlist instance. */
+   id: string;
+   /** Index of the currently playing track in the playlist. */
+diff --git a/node_modules/expo-audio/src/AudioPlayer.web.ts b/node_modules/expo-audio/src/AudioPlayer.web.ts
+index 400e796..00f4a65 100644
+--- a/node_modules/expo-audio/src/AudioPlayer.web.ts
++++ b/node_modules/expo-audio/src/AudioPlayer.web.ts
+@@ -11,6 +11,7 @@ import type { AudioPlayer, AudioEvents } from './AudioModule.types';
+ import { isAudioActive } from './AudioModule.web';
+ import {
+   getAudioContext,
++  getMediaItemId,
+   getSourceUri,
+   getStatusFromMedia,
+   isPlayInterrupted,
+@@ -187,6 +188,14 @@ export class AudioPlayerWeb
+     this.media.currentTime = seconds;
+   }
+ 
++  async seekToIfCurrent(seconds: number, expectedItemId: string): Promise<boolean> {
++    const media = this.media;
++    if (!expectedItemId || getMediaItemId(media) !== expectedItemId || !Number.isFinite(seconds)) return false;
++    if (!Number.isFinite(media.duration) || media.duration <= 0) return false;
++    media.currentTime = Math.max(0, Math.min(seconds, media.duration));
++    return true;
++  }
++
+   setAudioSamplingEnabled(enabled: boolean): void {
+     if (enabled) {
+       if (!this.media.crossOrigin && this._isCrossOrigin()) {
+diff --git a/node_modules/expo-audio/src/AudioPlaylist.web.ts b/node_modules/expo-audio/src/AudioPlaylist.web.ts
+index ec9b9d3..57e7e53 100644
+--- a/node_modules/expo-audio/src/AudioPlaylist.web.ts
++++ b/node_modules/expo-audio/src/AudioPlaylist.web.ts
+@@ -8,7 +8,7 @@ import type {
+ import type { AudioLockScreenOptions } from './AudioConstants';
+ import { PLAYLIST_STATUS_UPDATE, TRACK_CHANGED } from './AudioEventKeys';
+ import type { AudioPlaylist, AudioPlaylistEvents } from './AudioModule.types';
+-import { getSourceUri, isPlayInterrupted, nextId } from './AudioUtils.web';
++import { getMediaItemId, getSourceUri, isPlayInterrupted, nextId } from './AudioUtils.web';
+ import { mediaSessionController } from './MediaSessionController.web';
+ import { resolveSource } from './utils/resolveSource';
+ 
+@@ -63,6 +63,7 @@ export class AudioPlaylistWeb
+   private _loopMode: AudioPlaylistLoopMode = 'none';
+   private _isPlaying = false;
+   private _isLoaded = false;
++  private _error: string | null = null;
+   private _isBuffering = false;
+   private _volume = 1;
+   private _muted = false;
+@@ -215,6 +216,15 @@ export class AudioPlaylistWeb
+     }
+   }
+ 
++  async seekToIfCurrent(seconds: number, expectedItemId: string): Promise<boolean> {
++    const media = this._currentMedia;
++    if (!media || !expectedItemId || getMediaItemId(media) !== expectedItemId || !Number.isFinite(seconds)) return false;
++    if (!Number.isFinite(media.duration) || media.duration <= 0) return false;
++    media.currentTime = Math.max(0, Math.min(seconds, media.duration));
++    this._emitStatus();
++    return true;
++  }
++
+   add(source: AudioSource): void {
+     this._sources.push(source);
+     this._sourceInfos.push(getSourceInfo(source));
+@@ -293,6 +303,7 @@ export class AudioPlaylistWeb
+   }
+ 
+   clear(): void {
++    this._error = null;
+     this._cleanupMedia(this._currentMedia);
+     this._currentMedia = null;
+     this._cleanupMedia(this._nextMedia);
+@@ -311,6 +322,10 @@ export class AudioPlaylistWeb
+     this.clear();
+   }
+ 
++  release(): void {
++    this.destroy();
++  }
++
+   setActiveForLockScreen(
+     active: boolean,
+     metadata?: AudioMetadata,
+@@ -332,6 +347,7 @@ export class AudioPlaylistWeb
+   }
+ 
+   private _transitionToTrack(newIndex: number, previousIndex: number): void {
++    this._error = null;
+     const wasPlaying = this._isPlaying;
+ 
+     if (this._currentMedia) {
+@@ -480,6 +496,7 @@ export class AudioPlaylistWeb
+     };
+ 
+     media.onloadeddata = () => {
++      this._error = null;
+       this._isLoaded = true;
+       this._isBuffering = false;
+       lastEmitTime = media.currentTime;
+@@ -497,9 +514,11 @@ export class AudioPlaylistWeb
+     };
+ 
+     media.onerror = () => {
++      if (media !== this._currentMedia) return;
+       this._isLoaded = false;
+       this._isBuffering = false;
+       this._isPlaying = false;
++      this._error = media.error?.message || 'Unable to load audio';
+       this._emitStatus();
+     };
+   }
+@@ -551,6 +570,7 @@ export class AudioPlaylistWeb
+         return;
+       }
+       this._isPlaying = false;
++      this._error = error?.message ?? String(error);
+       this._emitStatus();
+     });
+   }
+@@ -558,6 +578,8 @@ export class AudioPlaylistWeb
+   private _getStatus(): AudioPlaylistStatus {
+     return {
+       id: this.id,
++      currentItemId: getMediaItemId(this._currentMedia),
++      error: this._error,
+       currentIndex: this._currentIndex,
+       trackCount: this._sources.length,
+       currentTime: this._currentMedia?.currentTime ?? 0,
+diff --git a/node_modules/expo-audio/src/AudioUtils.web.ts b/node_modules/expo-audio/src/AudioUtils.web.ts
+index de4e560..590276b 100644
+--- a/node_modules/expo-audio/src/AudioUtils.web.ts
++++ b/node_modules/expo-audio/src/AudioUtils.web.ts
+@@ -8,6 +8,17 @@ export const nextId = (() => {
+ })();
+ 
+ let audioContext: AudioContext | null = null;
++const mediaItemIds = new WeakMap<HTMLMediaElement, string>();
++
++export function getMediaItemId(media: HTMLMediaElement | null): string {
++  if (!media) return '';
++  let id = mediaItemIds.get(media);
++  if (!id) {
++    id = nextId();
++    mediaItemIds.set(media, id);
++  }
++  return id;
++}
+ 
+ export function getAudioContext(): AudioContext {
+   if (!audioContext) {
+@@ -65,6 +76,7 @@ export function getStatusFromMedia(media: HTMLMediaElement, id: string): AudioSt
+ 
+   const status: AudioStatus = {
+     id,
++    currentItemId: getMediaItemId(media),
+     isLoaded: true,
+     duration: safeDuration(media.duration),
+     currentTime: media.currentTime,

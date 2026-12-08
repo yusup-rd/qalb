@@ -76,7 +76,8 @@ const QuranReaderContent = () => {
   const showTransliteration = useQuranPreferencesStore(
     (state) => state.showTransliteration,
   );
-  const { activeUrl, status, queueActive, playQueue, pause } = useQuranAudio();
+  const { activeUrl, status, queueActive, requestPlayback, pause } =
+    useQuranAudio();
   const [listenRequesting, setListenRequesting] = useState(false);
   const audioUrls = useMemo(
     () =>
@@ -132,6 +133,7 @@ const QuranReaderContent = () => {
       return;
     }
 
+    const intent = requestPlayback();
     setListenRequesting(true);
     try {
       const urls = chapterLoading
@@ -139,20 +141,20 @@ const QuranReaderContent = () => {
             verse.audio?.url ? [verse.audio.url] : [],
           )
         : audioUrls;
-      if (!navigation.isFocused()) return;
+      if (!navigation.isFocused() || !intent.isCurrent()) return;
       if (urls.length === 0) {
         Alert.alert(t("audioTitle"), t("audioError"));
         return;
       }
       const { isConnected } = await NetInfo.fetch();
-      if (!navigation.isFocused()) return;
+      if (!navigation.isFocused() || !intent.isCurrent()) return;
       if (isConnected === false) {
         Alert.alert(t("audioTitle"), t("audioOffline"));
         return;
       }
-      await playQueue(urls, chapter?.nameSimple ?? params.chapterName);
+      await intent.playQueue(urls, chapter?.nameSimple ?? params.chapterName);
     } catch {
-      if (navigation.isFocused()) {
+      if (navigation.isFocused() && intent.isCurrent()) {
         Alert.alert(t("audioTitle"), t("audioError"));
       }
     } finally {
@@ -169,7 +171,7 @@ const QuranReaderContent = () => {
     navigation,
     pause,
     params.chapterName,
-    playQueue,
+    requestPlayback,
     t,
   ]);
 

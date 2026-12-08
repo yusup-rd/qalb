@@ -78,9 +78,13 @@ Playback continues through the remaining ayahs. The progress bar describes the
 current verse, rather than the entire surah. Pausing keeps system controls
 available for resuming playback.
 
-System playback artwork uses the bundled Qalb icon. The local-file artwork loader
-on iOS is maintained in `patches/expo-audio+58.0.11.patch` and applied by the root
-postinstall script. This native patch requires a fresh iOS build. Expo Go uses
+System playback artwork uses the bundled Qalb icon. The audio patch in
+`patches/expo-audio+58.0.11.patch` is applied by the root postinstall script. It
+adds local artwork loading, playlist error reporting, and seeking guarded by
+native item identity. Android builds opt this module out of prebuilt artifacts
+via `expo.autolinking.android.buildFromSource` so the patch is compiled.
+These changes require fresh native builds. Hosts without the item-identity API
+leave in-app seeking disabled rather than seeking a different verse. Expo Go uses
 the Metro-served icon for artwork; its small system app badge remains Expo Go.
 
 An in-app player appears below the surah reader and in the Quran library header
@@ -112,6 +116,11 @@ patches. Verify background playback and remote resume in a Qalb build:
    that only one recitation plays at a time.
 5. Test headphone disconnection and an incoming audio interruption. Check behavior
    with unavailable audio/network access and retry after restoring connectivity.
+   Start loading an ayah, then pause, stop, or choose another ayah before loading
+   finishes; the earlier request must not start later. Fail a recitation download
+   after the connectivity check and confirm the player leaves its loading state
+   and can retry. Release a seek as the queue advances and confirm the next verse
+   is not moved to the previous verse's seek position.
 
 For App Review guideline 2.5.4, record the iOS test on a physical device with
 audible recitation continuing after navigating to the Home Screen. Include the

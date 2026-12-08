@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, jest as mockJestApi } from "@jest/globals";
-import { fireEvent, render, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, waitFor } from "@testing-library/react-native";
 import { useQuranAudio } from "@/providers/QuranAudioProvider";
 import { loadQuranChapter } from "@/lib/quran/chapter-cache";
 import { AudioButton } from "./AudioButton";
@@ -47,18 +47,20 @@ const pause = mockJestApi
   .fn<() => Promise<void>>()
   .mockResolvedValue(undefined);
 const audio = { url: "two.mp3" } as AyahAudio;
+const isCurrent = mockJestApi.fn(() => true);
+const requestPlayback = mockJestApi.fn(() => ({ isCurrent, playQueue }));
 
 beforeEach(() => {
   mockJestApi.clearAllMocks();
-  mockJestApi
-    .mocked(useQuranAudio)
-    .mockReturnValue({
-      activeUrl: null,
-      isPlaying: false,
-      playQueue,
-      resume,
-      pause,
-    } as unknown as ReturnType<typeof useQuranAudio>);
+  isCurrent.mockReturnValue(true);
+  mockJestApi.mocked(useQuranAudio).mockReturnValue({
+    activeUrl: null,
+    isPlaying: false,
+    requestPlayback,
+    playQueue,
+    resume,
+    pause,
+  } as unknown as ReturnType<typeof useQuranAudio>);
   mockJestApi.mocked(loadQuranChapter).mockResolvedValue({
     chapter: { nameSimple: "Al-Fatihah" },
     verses: [
@@ -81,18 +83,39 @@ it("loads a complete surah queue and starts at the tapped ayah", async () => {
   ]);
 });
 it("resumes the active ayah without rebuilding or resetting the queue", async () => {
-  mockJestApi
-    .mocked(useQuranAudio)
-    .mockReturnValue({
-      activeUrl: "two.mp3",
-      isPlaying: false,
-      playQueue,
-      resume,
-      pause,
-    } as unknown as ReturnType<typeof useQuranAudio>);
+  mockJestApi.mocked(useQuranAudio).mockReturnValue({
+    activeUrl: "two.mp3",
+    isPlaying: false,
+    requestPlayback,
+    playQueue,
+    resume,
+    pause,
+  } as unknown as ReturnType<typeof useQuranAudio>);
   const screen = render(<AudioButton audio={audio} chapterId={1} />);
   fireEvent.press(screen.getByLabelText("audioPlay"));
   await waitFor(() => expect(resume).toHaveBeenCalledTimes(1));
   expect(loadQuranChapter).not.toHaveBeenCalled();
   expect(playQueue).not.toHaveBeenCalled();
+});
+
+it("registers intent before chapter loading and drops a superseded continuation", async () => {
+  let finish!: (value: Awaited<ReturnType<typeof loadQuranChapter>>) => void;
+  mockJestApi.mocked(loadQuranChapter).mockImplementationOnce(() => {
+    expect(requestPlayback).toHaveBeenCalledTimes(1);
+    return new Promise((resolve) => {
+      finish = resolve;
+    });
+  });
+  const screen = render(<AudioButton audio={audio} chapterId={1} />);
+  fireEvent.press(screen.getByLabelText("audioPlay"));
+  await waitFor(() => expect(loadQuranChapter).toHaveBeenCalledTimes(1));
+  isCurrent.mockReturnValue(false);
+  await act(async () => {
+    finish({
+      chapter: { nameSimple: "Old" },
+      verses: [{ audio }],
+    } as unknown as Awaited<ReturnType<typeof loadQuranChapter>>);
+  });
+  expect(playQueue).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("audioPlay")).toBeTruthy();
 });

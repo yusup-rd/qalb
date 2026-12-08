@@ -42,19 +42,24 @@ function audioState() {
     queueActive: true,
     isPlaying: true,
     status: {
+      currentItemId: "item-0",
       currentIndex: 0,
       duration: 12,
       currentTime: 3,
       isLoaded: true,
       isBuffering: false,
-    } as AudioPlaylistStatus,
+    } as AudioPlaylistStatus & { currentItemId: string },
+    requestPlayback:
+      mockJestApi.fn<ReturnType<typeof useQuranAudio>["requestPlayback"]>(),
     play: mockJestApi.fn<() => Promise<void>>().mockResolvedValue(undefined),
     playQueue: mockJestApi
       .fn<() => Promise<void>>()
       .mockResolvedValue(undefined),
     pause: mockJestApi.fn<() => Promise<void>>().mockResolvedValue(undefined),
     resume: mockJestApi.fn<() => Promise<void>>().mockResolvedValue(undefined),
-    seek: mockJestApi.fn<(seconds: number, url: string) => Promise<void>>().mockResolvedValue(undefined),
+    seek: mockJestApi
+      .fn<(seconds: number, url: string) => Promise<void>>()
+      .mockResolvedValue(undefined),
     next: mockJestApi.fn(),
     previous: mockJestApi.fn(),
     stop: mockJestApi.fn(),
@@ -96,10 +101,15 @@ it("seeks only when the slider is released and resets a draft on verse changes",
   expect(screen.getByText("0:08")).toBeTruthy();
   expect(audio.seek).not.toHaveBeenCalled();
   fireEvent(slider, "slidingComplete", 8);
-  expect(audio.seek).toHaveBeenCalledWith(8, "one.mp3");
+  expect(audio.seek).toHaveBeenCalledWith(8, "item-0");
   fireEvent(slider, "slidingStart", 8);
   audio.activeUrl = "two.mp3";
-  audio.status = { ...audio.status, currentIndex: 1, currentTime: 0 };
+  audio.status = {
+    ...audio.status,
+    currentItemId: "item-1",
+    currentIndex: 1,
+    currentTime: 0,
+  };
   screen.rerender(<QuranAudioPlayer />);
   expect(screen.queryByText("0:08")).toBeNull();
   expect(screen.getByLabelText("player.next")).toBeDisabled();

@@ -32,6 +32,7 @@ jest.mock("@/lib/quran/audio-artwork", () => ({
 
 type TestStatus = AudioPlaylistStatus & {
   error?: string | { message: string };
+  currentItemId?: string;
 };
 
 function makePlayback() {
@@ -39,16 +40,29 @@ function makePlayback() {
   let currentIndex = 0;
   const remove = mockJestApi.fn();
   return {
+    resetIndex: () => {
+      currentIndex = 0;
+    },
     get currentIndex() {
       return currentIndex;
     },
     get currentStatus() {
       return {
+        id: "test",
         currentIndex,
+        currentItemId: "item-" + currentIndex,
+        trackCount: 2,
+        currentTime: 0,
+        duration: 12,
         playing: false,
         isLoaded: false,
         isBuffering: true,
-      } as AudioPlaylistStatus;
+        playbackRate: 1,
+        muted: false,
+        volume: 1,
+        loop: "none",
+        didJustFinish: false,
+      } as TestStatus;
     },
     skipTo: mockJestApi.fn((index: number) => {
       currentIndex = index;
@@ -59,6 +73,9 @@ function makePlayback() {
     seekTo: mockJestApi
       .fn<(seconds: number) => Promise<void>>()
       .mockResolvedValue(undefined),
+    seekToIfCurrent: mockJestApi
+      .fn<(seconds: number, itemId: string) => Promise<boolean>>()
+      .mockResolvedValue(true),
     play: mockJestApi.fn(),
     pause: mockJestApi.fn(),
     release: mockJestApi.fn(),
@@ -73,6 +90,7 @@ function makePlayback() {
       currentIndex = overrides.currentIndex ?? currentIndex;
       listener?.({
         id: "test",
+        currentItemId: "item-" + currentIndex,
         currentIndex,
         trackCount: 2,
         currentTime: 3,
@@ -104,10 +122,14 @@ beforeEach(() => {
   mockJestApi
     .mocked(loadQuranArtwork)
     .mockResolvedValue("file:///qalb-icon.png");
-  playerFactory.mockImplementation(() => playback as unknown as AudioPlayer);
-  playlistFactory.mockImplementation(
-    () => playback as unknown as AudioPlaylist,
-  );
+  playerFactory.mockImplementation(() => {
+    playback.resetIndex();
+    return playback as unknown as AudioPlayer;
+  });
+  playlistFactory.mockImplementation(() => {
+    playback.resetIndex();
+    return playback as unknown as AudioPlaylist;
+  });
 });
 
 it("waits for the background audio session before starting and registers single-verse system controls", async () => {
@@ -306,14 +328,15 @@ it("routes in-app previous/next and resume to the current native queue", async (
 it("clamps seeks and ignores a scrub released after the native queue advances", async () => {
   const { result } = renderHook(useQuranAudio, { wrapper: QuranAudioProvider });
   await act(() => result.current.playQueue(["one.mp3", "two.mp3"]));
-  await act(() => result.current.seek(99, "one.mp3"));
-  expect(playback.seekTo).toHaveBeenLastCalledWith(12);
-  await act(() => result.current.seek(-5, "one.mp3"));
-  expect(playback.seekTo).toHaveBeenLastCalledWith(0);
+  await act(() => result.current.seek(99, "item-0"));
+  expect(playback.seekToIfCurrent).toHaveBeenLastCalledWith(12, "item-0");
+  await act(() => result.current.seek(-5, "item-0"));
+  expect(playback.seekToIfCurrent).toHaveBeenLastCalledWith(0, "item-0");
   act(() => playback.emit({ currentIndex: 1 }));
-  await act(() => result.current.seek(5, "one.mp3"));
-  await act(() => result.current.seek(NaN, "two.mp3"));
-  expect(playback.seekTo).toHaveBeenCalledTimes(2);
+  await act(() => result.current.seek(5, "item-0"));
+  await act(() => result.current.seek(NaN, "item-1"));
+  expect(playback.seekToIfCurrent).toHaveBeenCalledTimes(2);
+  expect(playback.seekTo).not.toHaveBeenCalled();
 });
 
 it("stops playback and clears metadata when the in-app player is closed", async () => {
@@ -366,4 +389,97 @@ it("does not create playback for an invalid starting ayah", async () => {
     result.current.playQueue(["one.mp3"], "Al-Fatihah", -1),
   ).rejects.toThrow("Invalid");
   expect(playlistFactory).not.toHaveBeenCalled();
+});
+
+it("ignores an older ayah load after a newer playback intent starts", async () => {
+  const { result } = renderHook(useQuranAudio, { wrapper: QuranAudioProvider });
+  const older = result.current.requestPlayback();
+  const newer = result.current.requestPlayback();
+  await act(() =>
+    newer.playQueue(["one.mp3", "two.mp3", "three.mp3"], "Surah", 2),
+  );
+  expect(older.isCurrent()).toBe(false);
+  await act(() => older.playQueue(["old.mp3"], "Old", 0));
+  expect(playlistFactory).toHaveBeenCalledTimes(1);
+  expect(result.current.activeUrl).toBe("three.mp3");
+  expect(playback.skipTo).toHaveBeenCalledWith(2);
+});
+
+it.each(["pause", "stop"] as const)(
+  "cancels a loading ayah when the user chooses %s",
+  async (action) => {
+    const { result } = renderHook(useQuranAudio, {
+      wrapper: QuranAudioProvider,
+    });
+    const intent = result.current.requestPlayback();
+    await act(async () => {
+      await result.current[action]();
+    });
+    await act(() => intent.playQueue(["late.mp3"], "Late", 0));
+    expect(playlistFactory).not.toHaveBeenCalled();
+    expect(result.current.isPlaying).toBe(false);
+  },
+);
+
+it("passes item identity to the native guard when the queue advances during bridge delivery", async () => {
+  const { result } = renderHook(useQuranAudio, { wrapper: QuranAudioProvider });
+  await act(() => result.current.playQueue(["one.mp3", "two.mp3"]));
+  let execute!: () => void;
+  const applied: number[] = [];
+  playback.seekToIfCurrent.mockImplementation(
+    (seconds, itemId) =>
+      new Promise((resolve) => {
+        execute = () => {
+          const current = playback.currentStatus as AudioPlaylistStatus & {
+            currentItemId: string;
+          };
+          if (current.currentItemId !== itemId) {
+            resolve(false);
+            return;
+          }
+          applied.push(seconds);
+          resolve(true);
+        };
+      }),
+  );
+  let pending!: Promise<void>;
+  act(() => {
+    pending = result.current.seek(8, "item-0");
+  });
+  act(() => playback.emit({ currentIndex: 1 }));
+  await act(async () => {
+    execute();
+    await pending;
+  });
+  expect(applied).toEqual([]);
+  expect(playback.seekTo).not.toHaveBeenCalled();
+});
+
+it("never falls back to an unguarded seek in an older native host", async () => {
+  const { result } = renderHook(useQuranAudio, { wrapper: QuranAudioProvider });
+  await act(() => result.current.playQueue(["one.mp3"]));
+  delete (playback as Partial<typeof playback>).seekToIfCurrent;
+  await act(() => result.current.seek(5, "item-0"));
+  expect(playback.seekTo).not.toHaveBeenCalled();
+});
+
+it("cleans up an asynchronous iOS playlist failure and recreates the queue on retry", async () => {
+  const alert = mockJestApi.spyOn(Alert, "alert").mockImplementation(() => {});
+  const { result } = renderHook(useQuranAudio, { wrapper: QuranAudioProvider });
+  await act(() => result.current.playQueue(["one.mp3", "two.mp3"]));
+  act(() =>
+    playback.emit({
+      playing: false,
+      isLoaded: false,
+      isBuffering: false,
+      error: "Unable to load audio",
+    }),
+  );
+  expect(result.current.isPlaying).toBe(false);
+  expect(result.current.activeUrl).toBeNull();
+  expect(result.current.status).toBeNull();
+  expect(playback.release).toHaveBeenCalledTimes(1);
+  expect(alert).toHaveBeenCalledTimes(1);
+  await act(() => result.current.playQueue(["one.mp3", "two.mp3"]));
+  expect(playlistFactory).toHaveBeenCalledTimes(2);
 });

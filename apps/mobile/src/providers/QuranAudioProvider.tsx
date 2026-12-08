@@ -24,6 +24,16 @@ import {
 type PlaybackStatus = (AudioStatus | AudioPlaylistStatus) & {
   // Android playlist errors are emitted at runtime but omitted from Expo types.
   error?: string | { message?: string; code?: number } | null;
+  currentItemId?: string;
+};
+
+type PlaybackIntent = {
+  isCurrent: () => boolean;
+  playQueue: (
+    urls: string[],
+    title?: string,
+    startIndex?: number,
+  ) => Promise<void>;
 };
 
 type QuranAudioContextValue = {
@@ -33,10 +43,11 @@ type QuranAudioContextValue = {
   title: string | null;
   trackCount: number;
   isPlaying: boolean;
+  requestPlayback: () => PlaybackIntent;
   resume: () => Promise<void>;
   next: () => void;
   previous: () => void;
-  seek: (seconds: number, expectedUrl: string) => Promise<void>;
+  seek: (seconds: number, expectedItemId: string) => Promise<void>;
   stop: () => void;
   play: (url: string, title?: string) => Promise<void>;
   playQueue: (
@@ -94,7 +105,9 @@ export function QuranAudioProvider({
       isQueue: boolean,
       title?: string,
       startIndex?: number,
+      intent?: number,
     ) => {
+      if (intent !== undefined && intent !== requestRef.current) return;
       if (urls.length === 0) return;
       if (
         startIndex !== undefined &&
@@ -104,7 +117,7 @@ export function QuranAudioProvider({
       ) {
         throw new Error("Invalid Quran audio starting index");
       }
-      const request = ++requestRef.current;
+      const request = intent ?? ++requestRef.current;
       // Configure the session before playback, including the first play request.
       const [artworkUrl] = await Promise.all([
         loadQuranArtwork(),
@@ -184,7 +197,6 @@ export function QuranAudioProvider({
           playlist = createAudioPlaylist({ sources: urls, loop: "none" });
           playbackRef.current = playlist;
           if (startIndex !== undefined) playlist.skipTo(startIndex);
-          setStatus(playlist.currentStatus);
           subscriptionRef.current = playlist.addListener(
             "playlistStatusUpdate",
             handleStatus,
@@ -197,6 +209,8 @@ export function QuranAudioProvider({
             handleStatus,
           );
         }
+        handleStatus(playlist.currentStatus);
+        if (playbackRef.current !== playlist) return;
         playlist.setActiveForLockScreen(
           true,
           { title: titleRef.current, albumTitle: "Qalb", artworkUrl },
@@ -229,6 +243,14 @@ export function QuranAudioProvider({
       startPlayback(urls, true, title, startIndex),
     [startPlayback],
   );
+  const requestPlayback = useCallback((): PlaybackIntent => {
+    const request = ++requestRef.current;
+    return {
+      isCurrent: () => request === requestRef.current,
+      playQueue: (urls, title, startIndex) =>
+        startPlayback(urls, true, title, startIndex, request),
+    };
+  }, [startPlayback]);
   const pause = useCallback(async () => {
     requestRef.current += 1;
     // Keep system controls available so the user can resume while locked.
@@ -261,15 +283,26 @@ export function QuranAudioProvider({
       playback.previous();
     }
   }, []);
-  const seek = useCallback(async (seconds: number, expectedUrl: string) => {
+  const seek = useCallback(async (seconds: number, expectedItemId: string) => {
     const playback = playbackRef.current;
-    if (!playback || !Number.isFinite(seconds)) return;
-    const index = "currentIndex" in playback ? playback.currentIndex : 0;
-    // A verse may advance while the user is dragging the slider.
-    if (sourcesRef.current[index] !== expectedUrl) return;
+    if (!playback || !expectedItemId || !Number.isFinite(seconds)) return;
+    const guardedPlayback = playback as typeof playback & {
+      seekToIfCurrent?: (seconds: number, itemId: string) => Promise<boolean>;
+    };
+    // Older native hosts cannot provide the item guard. Never fall back to an
+    // unguarded seek, which could target the next verse after a bridge delay.
+    if (!guardedPlayback.seekToIfCurrent) return;
+    if (
+      (playback.currentStatus as PlaybackStatus).currentItemId !==
+      expectedItemId
+    )
+      return;
     const duration = playback.duration;
     if (!Number.isFinite(duration) || duration <= 0) return;
-    await playback.seekTo(Math.max(0, Math.min(seconds, duration)));
+    await guardedPlayback.seekToIfCurrent(
+      Math.max(0, Math.min(seconds, duration)),
+      expectedItemId,
+    );
   }, []);
   const stop = useCallback(() => {
     requestRef.current += 1;
@@ -293,6 +326,7 @@ export function QuranAudioProvider({
         title,
         trackCount,
         isPlaying,
+        requestPlayback,
         play,
         playQueue,
         pause,
