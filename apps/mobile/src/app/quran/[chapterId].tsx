@@ -1,5 +1,6 @@
 import { AyahCard } from "@/components/quran/AyahCard";
 import { QuranCredits } from "@/components/quran/QuranCredits";
+import { QuranAudioPlayer } from "@/components/quran/QuranAudioPlayer";
 import QuranReadinessGate from "@/components/quran/QuranReadinessGate";
 import { SmoothPressable } from "@/components/ui/animated/SmoothPressable";
 import { AyahCardSkeleton } from "@/components/ui/skeletons/AyahCardSkeleton";
@@ -23,6 +24,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ListRenderItem } from "react-native";
 import { Alert, FlatList, Pressable, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 const AyahSeparator = () => <View className="h-4" />;
 
 type ReaderItem =
@@ -41,6 +43,7 @@ const QuranReaderContent = () => {
     chapterName?: string;
   }>();
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   const chapterId = Number(params.chapterId);
   const {
     chapter: loadedChapter,
@@ -73,7 +76,8 @@ const QuranReaderContent = () => {
   const showTransliteration = useQuranPreferencesStore(
     (state) => state.showTransliteration,
   );
-  const { status, queueActive, playQueue, pause } = useQuranAudio();
+  const { activeUrl, status, queueActive, requestPlayback, pause } =
+    useQuranAudio();
   const [listenRequesting, setListenRequesting] = useState(false);
   const audioUrls = useMemo(
     () =>
@@ -129,6 +133,7 @@ const QuranReaderContent = () => {
       return;
     }
 
+    const intent = requestPlayback();
     setListenRequesting(true);
     try {
       const urls = chapterLoading
@@ -136,20 +141,20 @@ const QuranReaderContent = () => {
             verse.audio?.url ? [verse.audio.url] : [],
           )
         : audioUrls;
-      if (!navigation.isFocused()) return;
+      if (!navigation.isFocused() || !intent.isCurrent()) return;
       if (urls.length === 0) {
         Alert.alert(t("audioTitle"), t("audioError"));
         return;
       }
       const { isConnected } = await NetInfo.fetch();
-      if (!navigation.isFocused()) return;
+      if (!navigation.isFocused() || !intent.isCurrent()) return;
       if (isConnected === false) {
         Alert.alert(t("audioTitle"), t("audioOffline"));
         return;
       }
-      await playQueue(urls);
+      await intent.playQueue(urls, chapter?.nameSimple ?? params.chapterName);
     } catch {
-      if (navigation.isFocused()) {
+      if (navigation.isFocused() && intent.isCurrent()) {
         Alert.alert(t("audioTitle"), t("audioError"));
       }
     } finally {
@@ -157,6 +162,7 @@ const QuranReaderContent = () => {
     }
   }, [
     audioUrls,
+    chapter,
     chapterId,
     chapterLoading,
     db,
@@ -164,7 +170,8 @@ const QuranReaderContent = () => {
     listenRequesting,
     navigation,
     pause,
-    playQueue,
+    params.chapterName,
+    requestPlayback,
     t,
   ]);
 
@@ -342,6 +349,17 @@ const QuranReaderContent = () => {
         updateCellsBatchingPeriod={50}
         windowSize={5}
       />
+      {activeUrl && (
+        <View
+          style={{
+            paddingHorizontal: 16,
+            paddingTop: 8,
+            paddingBottom: Math.max(insets.bottom, 12),
+          }}
+        >
+          <QuranAudioPlayer />
+        </View>
+      )}
     </View>
   );
 };

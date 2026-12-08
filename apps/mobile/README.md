@@ -65,6 +65,68 @@ Android native builds use `GOOGLE_MAPS_API_KEY` for map tiles. Expo Go is useful
 for supported development flows; use a development build to verify native
 notifications, background work, maps, and release behavior.
 
+## Background recitation and system controls
+
+Quran recitation uses the native audio session for background playback. Full-surah
+listening uses a native playlist so advancing between verses does not depend on
+JavaScript running while the app is in the background. iOS Lock Screen and Control
+Center and Android media notifications expose play/pause, playback progress, and
+seeking within the current verse. Starting either a surah or an individual ayah
+loads the complete surah queue; an ayah starts at its position in that queue, so
+previous/next verse controls remain available in the app and system media panels.
+Playback continues through the remaining ayahs. The progress bar describes the
+current verse, rather than the entire surah. Pausing keeps system controls
+available for resuming playback.
+
+System playback artwork uses the bundled Qalb icon. The audio patch in
+`patches/expo-audio+58.0.11.patch` is applied by the root postinstall script. It
+adds local artwork loading, playlist error reporting, and seeking guarded by
+native item identity. Android builds opt this module out of prebuilt artifacts
+via `expo.autolinking.android.buildFromSource` so the patch is compiled.
+These changes require fresh native builds. Hosts without the item-identity API
+leave in-app seeking disabled rather than seeking a different verse. Expo Go uses
+the Metro-served icon for artwork; its small system app badge remains Expo Go.
+
+An in-app player appears below the surah reader and in the Quran library header
+while recitation is active. It shares the same native playback session with the
+system controls and provides play/pause, previous/next verse, a native seek slider,
+and elapsed/duration labels for the current verse. Closing the player stops audio
+and clears system controls. Returning to the library or opening another surah does
+not stop playback.
+
+Verify this on physical iOS and Android devices using a new development or release
+build, including TestFlight for the App Review submission. Expo Go owns its native
+host configuration and cannot validate Qalb native changes or run our native
+patches. Verify background playback and remote resume in a Qalb build:
+
+1. Open a surah and tap the headphones button. Navigate to the Home Screen, then
+   lock the device. Listen across several verse boundaries and leave Android in
+   the background for at least five minutes.
+2. Open iOS Control Center/Lock Screen or the Android notification shade. Verify
+   the Qalb artwork, surah title, play/pause, progress, seeking, and previous/next verse controls.
+   Pause and resume from the system controls while Qalb remains in the background.
+3. Return to Qalb. Verify the playing verse and pause state match the system
+   controls. Start a middle ayah directly and verify the queue starts at that
+   ayah and previous/next work in both the in-app and system controls.
+   Use the in-app player to pause, resume, switch verses, and seek; verify those
+   changes appear in the system controls too. Close the player and verify playback
+   stops and the system controls are cleared.
+4. Let playback finish and then start the same surah again. Verify it restarts at
+   the first verse. Switch between a surah and an individual verse and confirm
+   that only one recitation plays at a time.
+5. Test headphone disconnection and an incoming audio interruption. Check behavior
+   with unavailable audio/network access and retry after restoring connectivity.
+   Start loading an ayah, then pause, stop, or choose another ayah before loading
+   finishes; the earlier request must not start later. Fail a recitation download
+   after the connectivity check and confirm the player leaves its loading state
+   and can retry. Release a seek as the queue advances and confirm the next verse
+   is not moved to the previous verse's seek position.
+
+For App Review guideline 2.5.4, record the iOS test on a physical device with
+audible recitation continuing after navigating to the Home Screen. Include the
+recording and exact navigation steps in App Review Information and reply to the
+rejection message with that evidence.
+
 ## Quran data flow
 
 ```mermaid
