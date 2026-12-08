@@ -1,0 +1,21 @@
+diff --git a/node_modules/expo-audio/ios/MediaController.swift b/node_modules/expo-audio/ios/MediaController.swift
+index 9b66e45..74e1a06 100644
+--- a/node_modules/expo-audio/ios/MediaController.swift
++++ b/node_modules/expo-audio/ios/MediaController.swift
+@@ -256,6 +256,16 @@ class MediaController {
+   }
+ 
+   private func loadArtworkFromURL(url: URL, completion: @escaping (MPMediaItemArtwork?) -> Void) {
++    // Bundled Expo assets resolve to local files in standalone builds.
++    if url.isFileURL {
++      guard let image = UIImage(contentsOfFile: url.path) else {
++        completion(nil)
++        return
++      }
++      completion(MPMediaItemArtwork(boundsSize: image.size) { _ in image })
++      return
++    }
++
+     URLSession.shared.dataTask(with: url) { data, _, error in
+       if error != nil {
+         self.performOnMain {

@@ -22,7 +22,7 @@ export const AyahCard = memo(function AyahCard({
         <Text className="text-muted-foreground font-sans-medium">
           {verse.verseKey}
         </Text>
-        <AudioButton audio={verse.audio} />
+        <AudioButton audio={verse.audio} chapterId={verse.chapterId} />
       </View>
       <Text className="text-primary font-sans-semibold writingDirection-rtl text-right text-2xl leading-10">
         {verse.textUthmani}

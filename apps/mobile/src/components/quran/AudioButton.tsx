@@ -1,28 +1,40 @@
 import { useQuranAudio } from "@/providers/QuranAudioProvider";
 import { useTheme } from "@/providers/ThemeProvider";
+import { loadQuranChapter } from "@/lib/quran/chapter-cache";
 import type { AyahAudio } from "@/types/quran";
 import { FontAwesome6 as Fa } from "@expo/vector-icons";
 import NetInfo from "@react-native-community/netinfo";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useSQLiteContext } from "expo-sqlite";
 import { useTranslation } from "react-i18next";
 import { ActivityIndicator, Alert } from "react-native";
 import { SmoothPressable } from "../ui/animated/SmoothPressable";
 
-export const AudioButton = ({ audio }: { audio: AyahAudio | null }) => {
+export const AudioButton = ({
+  audio,
+  chapterId,
+}: {
+  audio: AyahAudio | null;
+  chapterId: number;
+}) => {
   const { colors } = useTheme();
   const { t } = useTranslation(undefined, { keyPrefix: "quran" });
-  const { activeUrl, status, play, pause } = useQuranAudio();
+  const { activeUrl, isPlaying, playQueue, resume, pause } = useQuranAudio();
+  const db = useSQLiteContext();
   const [requesting, setRequesting] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   if (!audio?.url) return null;
 
   const isActive = activeUrl === audio.url;
-  const playing = isActive && Boolean(status?.playing && !status.didJustFinish);
-  const isLoading =
-    requesting ||
-    (isActive &&
-      !playing &&
-      (!status || !status.isLoaded || status.isBuffering));
+  const playing = isActive && isPlaying;
+  const isLoading = requesting;
 
   return (
     <SmoothPressable
@@ -40,21 +52,37 @@ export const AudioButton = ({ audio }: { audio: AyahAudio | null }) => {
           await pause();
           return;
         }
+        if (isActive) {
+          try {
+            await resume();
+          } catch {
+            Alert.alert(t("audioTitle"), t("audioError"));
+          }
+          return;
+        }
 
         setRequesting(true);
 
         try {
           const { isConnected } = await NetInfo.fetch();
+          if (!mounted.current) return;
           if (isConnected === false) {
             Alert.alert(t("audioTitle"), t("audioOffline"));
             return;
           }
 
-          await play(audio.url);
+          const { chapter, verses } = await loadQuranChapter(db, chapterId);
+          if (!mounted.current) return;
+          const urls = verses.flatMap((verse) =>
+            verse.audio?.url ? [verse.audio.url] : [],
+          );
+          const index = urls.indexOf(audio.url);
+          if (index < 0) throw new Error("Verse audio not found in chapter");
+          await playQueue(urls, chapter.nameSimple, index);
         } catch {
-          Alert.alert(t("audioTitle"), t("audioError"));
+          if (mounted.current) Alert.alert(t("audioTitle"), t("audioError"));
         } finally {
-          setRequesting(false);
+          if (mounted.current) setRequesting(false);
         }
       }}
     >
